@@ -6,7 +6,7 @@ from pathlib import Path
 from typing import Optional
 from uuid import uuid4
 
-from fastapi import FastAPI, File, UploadFile
+from fastapi import Depends, FastAPI, File, Header, HTTPException, UploadFile
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import FileResponse
 from pydantic import BaseModel
@@ -19,34 +19,44 @@ from data.demo_data import (
     INCIDENTS,
     MAINTENANCE_HISTORY,
 )
+from db import (
+    init_db,
+    get_user_by_username,
+    verify_user_credentials,
+    save_document_metadata,
+    save_uploaded_file,
+    create_work_order as db_create_work_order,
+    list_work_orders,
+    list_kaggle_equipment,
+    list_kaggle_records,
+    load_saved_documents,
+)
 from services.document_service import process_upload
 from services.graphrag_service import build_graphrag_context, detect_entities
 from services.llm_service import get_llm
 from services.neo4j_service import get_neo4j
-
-documents_store = list(DOCUMENTS)
-
-
-@asynccontextmanager
-async def lifespan(app: FastAPI):
-    settings = get_settings()
-    neo4j = get_neo4j()
-    if neo4j.is_connected:
-        result = neo4j.seed_if_empty()
-        app.state.neo4j_seed = result
-    yield
-    neo4j.close()
+from services.auth_service import create_auth_token, verify_auth_token
+from scripts.import_kaggle import import_kaggle_data
 
 
-app = FastAPI(title="PlantMind AI", version="2.0.0", lifespan=lifespan)
+documents_store: list[dict] = list(DOCUMENTS)
 
-app.add_middleware(
-    CORSMiddleware,
-    allow_origins=["*"],
-    allow_credentials=True,
-    allow_methods=["*"],
-    allow_headers=["*"],
-)
+
+def get_current_username(authorization: str | None = Header(None)) -> str:
+    if not authorization or not authorization.startswith("Bearer "):
+        raise HTTPException(status_code=401, detail="Authorization header missing or invalid")
+    token = authorization.split("Bearer ", 1)[1]
+    username = verify_auth_token(token)
+    if not username:
+        raise HTTPException(status_code=401, detail="Invalid or expired token")
+    return username
+
+
+def require_admin(username: str = Depends(get_current_username)) -> dict[str, str]:
+    user = get_user_by_username(username)
+    if not user or user.get("role") != "admin":
+        raise HTTPException(status_code=403, detail="Administrator access required")
+    return user
 
 
 class ChatRequest(BaseModel):
@@ -56,7 +66,35 @@ class ChatRequest(BaseModel):
 class WorkOrderRequest(BaseModel):
     equipment_id: str
     priority: str = "High"
-    description: Optional[str] = None
+    description: str | None = None
+    due_date: str | None = None
+
+
+class LoginRequest(BaseModel):
+    username: str
+    password: str
+
+
+app = FastAPI(title="PlantMind AI", version="2.0.0")
+
+settings = get_settings()
+app.add_middleware(
+    CORSMiddleware,
+    allow_origins=[settings.frontend_origin],
+    allow_credentials=True,
+    allow_methods=["GET", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"],
+    allow_headers=["*"],
+)
+
+
+@app.on_event("startup")
+def startup_event():
+    init_db()
+    global documents_store
+    try:
+        documents_store = load_saved_documents() or list(DOCUMENTS)
+    except Exception:
+        documents_store = list(DOCUMENTS)
 
 
 @app.get("/api/health")
@@ -73,8 +111,45 @@ def health():
     }
 
 
+@app.post("/api/auth/login")
+def login(request: LoginRequest):
+    user = verify_user_credentials(request.username, request.password)
+    if not user:
+        raise HTTPException(status_code=401, detail="Invalid username or password")
+
+    token = create_auth_token(user["username"])
+    return {
+        "token": token,
+        "user": {
+            "id": user["id"],
+            "username": user["username"],
+            "name": user["name"],
+            "role": user["role"],
+            "email": user["email"],
+            "department": user["department"],
+            "avatar_color": user["avatar_color"],
+        },
+    }
+
+
+@app.get("/api/auth/me")
+def me(username: str = Depends(get_current_username)):
+    user = get_user_by_username(username)
+    if not user:
+        raise HTTPException(status_code=404, detail="User not found")
+    return {
+        "id": user["id"],
+        "username": user["username"],
+        "name": user["name"],
+        "role": user["role"],
+        "email": user["email"],
+        "department": user["department"],
+        "avatar_color": user["avatar_color"],
+    }
+
+
 @app.get("/api/dashboard")
-def dashboard():
+def dashboard(username: str = Depends(get_current_username)):
     neo4j = get_neo4j()
     stats = neo4j.get_stats()
     at_risk = [e for e in EQUIPMENT if e["risk_score"] >= 50]
@@ -96,12 +171,12 @@ def dashboard():
 
 
 @app.get("/api/equipment")
-def list_equipment():
+def list_equipment(username: str = Depends(get_current_username)):
     return EQUIPMENT
 
 
 @app.get("/api/equipment/{equipment_id}")
-def get_equipment(equipment_id: str):
+def get_equipment(equipment_id: str, username: str = Depends(get_current_username)):
     for eq in EQUIPMENT:
         if eq["id"] == equipment_id:
             history = MAINTENANCE_HISTORY.get(equipment_id, [])
@@ -124,22 +199,22 @@ def get_equipment(equipment_id: str):
                 "documents": related_docs,
                 "rca_chain": rca_chain,
             }
-    return {"error": "Equipment not found"}
+    raise HTTPException(status_code=404, detail="Equipment not found")
 
 
 @app.get("/api/graph")
-def knowledge_graph():
+def knowledge_graph(username: str = Depends(get_current_username)):
     neo4j = get_neo4j()
     return neo4j.get_graph()
 
 
 @app.get("/api/documents")
-def list_documents():
+def list_documents(username: str = Depends(get_current_username)):
     return documents_store
 
 
 @app.get("/api/documents/samples")
-def list_sample_documents():
+def list_sample_documents(username: str = Depends(get_current_username)):
     if not SAMPLE_DOCS_DIR.exists():
         return []
     return [
@@ -152,18 +227,19 @@ def list_sample_documents():
 def download_sample_document(filename: str):
     path = SAMPLE_DOCS_DIR / filename
     if not path.exists() or not path.suffix == ".pdf":
-        return {"error": "File not found"}
+        raise HTTPException(status_code=404, detail="File not found")
     return FileResponse(path, filename=filename, media_type="application/pdf")
 
 
 @app.post("/api/documents/upload")
-async def upload_document(file: UploadFile = File(...)):
+async def upload_document(file: UploadFile = File(...), username: str = Depends(get_current_username)):
     content = await file.read()
     filename = file.filename or "uploaded_file"
 
-    # Persist upload
     save_path = UPLOAD_DIR / f"{uuid4().hex[:8]}_{filename}"
     save_path.write_bytes(content)
+    user = get_user_by_username(username)
+    save_uploaded_file(uuid4().hex, filename, str(save_path), user["id"] if user else None)
 
     processed = process_upload(filename, content)
 
@@ -178,8 +254,18 @@ async def upload_document(file: UploadFile = File(...)):
         "pages": processed["pages"],
     }
     documents_store.insert(0, new_doc)
+    save_document_metadata(
+        new_doc["id"],
+        new_doc["name"],
+        new_doc["type"],
+        new_doc["status"],
+        new_doc["uploaded_at"],
+        new_doc["extracted_entities"],
+        new_doc["extracted_text_preview"],
+        new_doc["pages"],
+        user["id"] if user else None,
+    )
 
-    # Add to Neo4j knowledge graph
     neo4j = get_neo4j()
     neo4j.add_document_entities(new_doc["id"], filename, processed["extracted_entities"])
 
@@ -191,7 +277,7 @@ async def upload_document(file: UploadFile = File(...)):
 
 
 @app.post("/api/chat")
-def chat(request: ChatRequest):
+def chat(request: ChatRequest, username: str = Depends(get_current_username)):
     neo4j = get_neo4j()
     llm = get_llm()
 
@@ -207,7 +293,7 @@ def chat(request: ChatRequest):
 
 
 @app.get("/api/compliance")
-def compliance():
+def compliance(username: str = Depends(get_current_username)):
     return {
         "score": 94,
         "issues": COMPLIANCE_ISSUES,
@@ -217,12 +303,12 @@ def compliance():
 
 
 @app.get("/api/incidents")
-def list_incidents():
+def list_incidents(username: str = Depends(get_current_username)):
     return INCIDENTS
 
 
 @app.get("/api/incidents/similar/{incident_id}")
-def similar_incidents(incident_id: str):
+def similar_incidents(incident_id: str, username: str = Depends(get_current_username)):
     for inc in INCIDENTS:
         if inc["id"] == incident_id:
             similar = [i for i in INCIDENTS if i["id"] in inc.get("similar_to", [])]
@@ -230,27 +316,55 @@ def similar_incidents(incident_id: str):
     return {"incident": None, "similar": []}
 
 
+@app.get("/api/work-orders")
+def get_work_orders(username: str = Depends(get_current_username)):
+    user = get_user_by_username(username)
+    if not user:
+        raise HTTPException(status_code=404, detail="User not found")
+    return list_work_orders(user["id"])
+
+
 @app.post("/api/work-orders")
-def create_work_order(request: WorkOrderRequest):
+def create_work_order(request: WorkOrderRequest, username: str = Depends(get_current_username)):
+    user = get_user_by_username(username)
+    if not user:
+        raise HTTPException(status_code=404, detail="User not found")
+
     eq = next((e for e in EQUIPMENT if e["id"] == request.equipment_id), None)
-    wo_id = f"WO-{datetime.utcnow().strftime('%Y%m%d')}-{uuid4().hex[:4].upper()}"
-    return {
-        "id": wo_id,
-        "equipment_id": request.equipment_id,
-        "equipment_name": eq["name"] if eq else request.equipment_id,
-        "priority": request.priority,
-        "description": request.description or f"Bearing replacement and lubrication service for {request.equipment_id}",
-        "assigned_to": eq["engineer"] if eq else "Maintenance Team",
-        "due_date": "2026-02-01",
-        "status": "Created",
-        "created_at": datetime.utcnow().isoformat(),
-        "estimated_hours": 6,
-        "parts_required": ["Bearing SKF 6310", "NLGI 2 Grease", "Seal kit"],
-    }
+    assigned_to = eq["engineer"] if eq else "Maintenance Team"
+    due_date = request.due_date or datetime.utcnow().strftime("%Y-%m-%d")
+
+    return db_create_work_order(
+        user_id=user["id"],
+        equipment_id=request.equipment_id,
+        equipment_name=eq["name"] if eq else request.equipment_id,
+        priority=request.priority,
+        description=request.description or f"Bearing replacement and lubrication service for {request.equipment_id}",
+        assigned_to=assigned_to,
+        due_date=due_date,
+        estimated_hours=8,
+        parts_required=["Bearing SKF 6310", "NLGI 2 Grease", "Seal kit"],
+    )
+
+
+@app.post("/api/admin/kaggle/import")
+def import_kaggle(username: str = Depends(require_admin)):
+    result = import_kaggle_data()
+    return result
+
+
+@app.get("/api/kaggle/equipment")
+def kaggle_equipment(username: str = Depends(get_current_username)):
+    return list_kaggle_equipment()
+
+
+@app.get("/api/kaggle/records")
+def kaggle_records(username: str = Depends(get_current_username)):
+    return list_kaggle_records()
 
 
 @app.get("/api/plant-map")
-def plant_map():
+def plant_map(username: str = Depends(get_current_username)):
     return {
         "zones": [
             {"id": "area-a", "name": "Process Area A", "x": 120, "y": 80, "width": 280, "height": 200},

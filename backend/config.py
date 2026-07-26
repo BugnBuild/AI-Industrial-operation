@@ -27,6 +27,12 @@ class Settings:
     ollama_base_url: str = os.getenv("OLLAMA_BASE_URL", "http://localhost:11434")
     ollama_model: str = os.getenv("OLLAMA_MODEL", "llama3.2")
 
+    # Persistence and security
+    database_path: str = os.getenv("DATABASE_PATH", str(BASE_DIR / "plantmind.db"))
+    secret_key: str = os.getenv("SECRET_KEY", "change-me-to-a-secure-random-value")
+    kaggle_data_dir: str = os.getenv("KAGGLE_DATA_DIR", "")
+    frontend_origin: str = os.getenv("FRONTEND_ORIGIN", "http://localhost:3000")
+
     # Feature flags
     use_neo4j: bool = os.getenv("USE_NEO4J", "true").lower() == "true"
 

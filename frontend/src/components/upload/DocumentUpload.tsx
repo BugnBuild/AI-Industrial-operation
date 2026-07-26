@@ -31,7 +31,7 @@ export function DocumentUpload({ documents, onUpload, onRefresh }: DocumentUploa
 
       const result = onUpload
         ? await onUpload(file)
-        : await fetch(`${apiBase}/api/documents/upload`, { method: "POST", body: form }).then((r) => r.json());
+        : await api.uploadDocument(file);
 
       setToast(result.message || "Document processed and added to knowledge graph.");
       onRefresh?.();

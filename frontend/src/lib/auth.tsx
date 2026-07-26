@@ -17,6 +17,7 @@ export interface User {
 interface AuthContextType {
   user: User | null;
   token: string | null;
+  loading: boolean;
   login: (username: string, password: string) => Promise<{ ok: boolean; error?: string }>;
   logout: () => void;
   isAdmin: boolean;
@@ -28,10 +29,14 @@ const STORAGE_KEY = "plantmind_auth_token";
 export function AuthProvider({ children }: { children: React.ReactNode }) {
   const [user, setUser] = useState<User | null>(null);
   const [token, setToken] = useState<string | null>(null);
+  const [loading, setLoading] = useState<boolean>(true);
 
   useEffect(() => {
     const savedToken = localStorage.getItem(STORAGE_KEY);
-    if (!savedToken) return;
+    if (!savedToken) {
+      setLoading(false);
+      return;
+    }
 
     api.authMe(savedToken)
       .then((profile) => {
@@ -53,6 +58,9 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
       })
       .catch(() => {
         localStorage.removeItem(STORAGE_KEY);
+      })
+      .finally(() => {
+        setLoading(false);
       });
   }, []);
 
@@ -89,7 +97,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
   }, []);
 
   return (
-    <AuthContext.Provider value={{ user, token, login, logout, isAdmin: user?.role === "admin" }}>
+    <AuthContext.Provider value={{ user, token, loading, login, logout, isAdmin: user?.role === "admin" }}>
       {children}
     </AuthContext.Provider>
   );

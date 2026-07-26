@@ -1,28 +1,27 @@
 "use client";
 
-import { useEffect, useState } from "react";
+import { useEffect } from "react";
 import { useRouter, usePathname } from "next/navigation";
 import { Brain } from "lucide-react";
 import { useAuth } from "@/lib/auth";
 
+function isLoginRoute(path: string) {
+  return path === "/login" || path.startsWith("/login/");
+}
+
 export function AuthGuard({ children }: { children: React.ReactNode }) {
-  const { user } = useAuth();
+  const { user, loading } = useAuth();
   const router = useRouter();
   const pathname = usePathname();
-  const [checking, setChecking] = useState(true);
 
   useEffect(() => {
-    // Small delay so localStorage hydration completes
-    const t = setTimeout(() => {
-      setChecking(false);
-      if (!user && pathname !== "/login") {
-        router.replace("/login");
-      }
-    }, 80);
-    return () => clearTimeout(t);
-  }, [user, pathname, router]);
+    if (loading) return;
+    if (!user && !isLoginRoute(pathname)) {
+      router.replace("/login");
+    }
+  }, [user, loading, pathname, router]);
 
-  if (checking) {
+  if (loading) {
     return (
       <div className="flex min-h-screen items-center justify-center bg-[#0b0f19]">
         <div className="flex flex-col items-center gap-4">
@@ -35,7 +34,7 @@ export function AuthGuard({ children }: { children: React.ReactNode }) {
     );
   }
 
-  if (!user && pathname !== "/login") return null;
+  if (!user && !isLoginRoute(pathname)) return null;
 
   return <>{children}</>;
 }

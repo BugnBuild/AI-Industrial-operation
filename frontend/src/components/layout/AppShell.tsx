@@ -4,11 +4,15 @@ import { usePathname } from "next/navigation";
 import { useAuth } from "@/lib/auth";
 import { Sidebar } from "./Sidebar";
 
+function isLoginRoute(path: string) {
+  return path === "/login" || path.startsWith("/login/");
+}
+
 export function AppShell({ children }: { children: React.ReactNode }) {
   const { user } = useAuth();
   const pathname = usePathname();
 
-  const isLoginPage = pathname === "/login";
+  const isLoginPage = isLoginRoute(pathname);
 
   if (isLoginPage || !user) {
     return <>{children}</>;

@@ -15,7 +15,7 @@ interface ProfileDropdownProps {
 }
 
 export function ProfileDropdown({ onClose }: ProfileDropdownProps) {
-  const { user, logout, isAdmin, loginAs } = useAuth();
+  const { user, logout, isAdmin } = useAuth();
   const router = useRouter();
   const ref = useRef<HTMLDivElement>(null);
 
@@ -39,11 +39,6 @@ export function ProfileDropdown({ onClose }: ProfileDropdownProps) {
     onClose();
     logout();
     router.replace("/login");
-  }
-
-  function handleSwitch(userId: string) {
-    onClose();
-    loginAs(userId);
   }
 
   if (!user) return null;
@@ -103,41 +98,6 @@ export function ProfileDropdown({ onClose }: ProfileDropdownProps) {
             <MenuItem icon={KeyRound} label="Change Password" onClick={onClose} href="#" />
           </MenuSection>
 
-          {/* Switch user — demo convenience */}
-          <MenuSection label="Switch Account">
-            {user.id !== "admin-1" && (
-              <button
-                onClick={() => handleSwitch("admin-1")}
-                className="flex w-full items-center gap-3 rounded-lg px-3 py-2.5 text-sm text-slate-400 hover:bg-slate-800/70 hover:text-white transition-colors"
-              >
-                <div className="flex h-7 w-7 items-center justify-center rounded-lg bg-emerald-500/20 text-[11px] font-bold text-emerald-300">
-                  RS
-                </div>
-                <div className="flex-1 text-left">
-                  <p className="text-sm font-medium text-slate-300">Rahul Sharma</p>
-                  <p className="text-[10px] text-slate-600">Admin · Plant Operations</p>
-                </div>
-                <Shield className="h-3.5 w-3.5 text-emerald-500/60" />
-              </button>
-            )}
-            {user.id !== "user-1" && (
-              <button
-                onClick={() => handleSwitch("user-1")}
-                className="flex w-full items-center gap-3 rounded-lg px-3 py-2.5 text-sm text-slate-400 hover:bg-slate-800/70 hover:text-white transition-colors"
-              >
-                <div className="flex h-7 w-7 items-center justify-center rounded-lg bg-cyan-500/20 text-[11px] font-bold text-cyan-300">
-                  TM
-                </div>
-                <div className="flex-1 text-left">
-                  <p className="text-sm font-medium text-slate-300">Tom Mitchell</p>
-                  <p className="text-[10px] text-slate-600">User · Maintenance Eng.</p>
-                </div>
-                <Wrench className="h-3.5 w-3.5 text-cyan-500/60" />
-              </button>
-            )}
-          </MenuSection>
-
-          <div className="my-1 h-px bg-slate-800" />
 
           <button
             onClick={handleLogout}
