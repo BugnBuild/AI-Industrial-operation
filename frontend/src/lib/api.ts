@@ -1,22 +1,64 @@
+import type { AuthUser } from "./types";
+
 const API_BASE = process.env.NEXT_PUBLIC_API_URL || "http://localhost:8000";
 
-// Returns true when running in a browser with no backend configured
-// (e.g. Vercel frontend-only deploy with no NEXT_PUBLIC_API_URL set)
+const STORAGE_KEY = "plantmind_auth_token";
+
 export const isMockMode =
   typeof window !== "undefined" &&
   !process.env.NEXT_PUBLIC_API_URL &&
   typeof fetch !== "undefined";
 
-async function fetchAPI<T>(path: string, options?: RequestInit): Promise<T> {
+function getSavedToken() {
+  if (typeof window === "undefined") return null;
+  return localStorage.getItem(STORAGE_KEY);
+}
+
+async function fetchAPI<T>(path: string, options: RequestInit = {}): Promise<T> {
+  const token = getSavedToken();
+  const headers = new Headers(options.headers || {});
+  headers.set("Content-Type", "application/json");
+  if (token && !headers.has("Authorization")) {
+    headers.set("Authorization", `Bearer ${token}`);
+  }
+
   const res = await fetch(`${API_BASE}${path}`, {
     ...options,
-    headers: { "Content-Type": "application/json", ...options?.headers },
+    headers,
   });
-  if (!res.ok) throw new Error(`API error: ${res.status}`);
+
+  if (!res.ok) {
+    const errorText = await res.text().catch(() => "");
+    throw new Error(errorText || `API error: ${res.status}`);
+  }
+  return res.json();
+}
+
+async function fetchAPIWithAuth<T>(path: string, token: string, options: RequestInit = {}): Promise<T> {
+  const headers = new Headers(options.headers || {});
+  headers.set("Authorization", `Bearer ${token}`);
+  headers.set("Content-Type", "application/json");
+
+  const res = await fetch(`${API_BASE}${path}`, {
+    ...options,
+    headers,
+  });
+
+  if (!res.ok) {
+    const errorText = await res.text().catch(() => "");
+    throw new Error(errorText || `API error: ${res.status}`);
+  }
   return res.json();
 }
 
 export const api = {
+  authLogin: (username: string, password: string) =>
+    fetchAPI<{ token: string; user: AuthUser }>("/api/auth/login", {
+      method: "POST",
+      body: JSON.stringify({ username, password }),
+    }),
+  authMe: (token: string) =>
+    fetchAPIWithAuth<AuthUser>("/api/auth/me", token),
   dashboard: () =>
     fetchAPI<import("./types").DashboardData>("/api/dashboard"),
   equipment: () =>
@@ -32,11 +74,19 @@ export const api = {
   uploadDocument: async (file: File) => {
     const form = new FormData();
     form.append("file", file);
+    const token = getSavedToken();
+    const headers = token ? { Authorization: `Bearer ${token}` } : undefined;
+
     const res = await fetch(`${API_BASE}/api/documents/upload`, {
       method: "POST",
+      headers,
       body: form,
     });
-    if (!res.ok) throw new Error("Upload failed");
+
+    if (!res.ok) {
+      const errorText = await res.text().catch(() => "");
+      throw new Error(errorText || "Upload failed");
+    }
     return res.json();
   },
   chat: (message: string) =>
@@ -71,4 +121,12 @@ export const api = {
     fetchAPI<{ filename: string; size_kb: number }[]>("/api/documents/samples"),
   sampleDocumentUrl: (filename: string) =>
     `${API_BASE}/api/documents/samples/${encodeURIComponent(filename)}`,
+  kaggleEquipment: () =>
+    fetchAPI<import("./types").KaggleEquipment[]>("/api/kaggle/equipment"),
+  kaggleRecords: () =>
+    fetchAPI<import("./types").KaggleRecord[]>("/api/kaggle/records"),
+  importKaggle: () =>
+    fetchAPI<{ imported: number; errors: string[] }>("/api/admin/kaggle/import", {
+      method: "POST",
+    }),
 };

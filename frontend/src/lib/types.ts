@@ -84,6 +84,21 @@ export interface ChatResponse {
   equipment_highlight?: string | null;
 }
 
+export type KaggleEquipment = Record<string, string>;
+export interface KaggleRecord extends Record<string, string> {
+  source: string;
+}
+
+export interface AuthUser {
+  id: string;
+  username: string;
+  name: string;
+  role: "admin" | "user";
+  email: string;
+  department: string;
+  avatar_color: string;
+}
+
 export interface DashboardData {
   plant_health_score: number;
   compliance_score: number;

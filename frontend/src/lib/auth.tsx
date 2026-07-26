@@ -1,90 +1,95 @@
 "use client";
 
 import React, { createContext, useContext, useEffect, useState, useCallback } from "react";
+import { api } from "./api";
 
 export interface User {
   id: string;
   name: string;
-  initials: string;
+  username: string;
   role: "admin" | "user";
   email: string;
   department: string;
   avatar_color: string;
+  initials: string;
 }
-
-const USERS: User[] = [
-  {
-    id: "admin-1",
-    name: "Rahul Sharma",
-    initials: "RS",
-    role: "admin",
-    email: "rahul.sharma@plantmind.ai",
-    department: "Plant Operations",
-    avatar_color: "emerald",
-  },
-  {
-    id: "user-1",
-    name: "Tom Mitchell",
-    initials: "TM",
-    role: "user",
-    email: "tom.mitchell@plantmind.ai",
-    department: "Maintenance Engineering",
-    avatar_color: "cyan",
-  },
-];
-
-export const CREDENTIALS: Record<string, { password: string; userId: string }> = {
-  admin: { password: "admin123", userId: "admin-1" },
-  tom: { password: "user123", userId: "user-1" },
-};
 
 interface AuthContextType {
   user: User | null;
-  login: (username: string, password: string) => { ok: boolean; error?: string };
-  loginAs: (userId: string) => void;
+  token: string | null;
+  login: (username: string, password: string) => Promise<{ ok: boolean; error?: string }>;
   logout: () => void;
   isAdmin: boolean;
 }
 
 const AuthContext = createContext<AuthContextType | null>(null);
-const STORAGE_KEY = "plantmind_user_id";
+const STORAGE_KEY = "plantmind_auth_token";
 
 export function AuthProvider({ children }: { children: React.ReactNode }) {
   const [user, setUser] = useState<User | null>(null);
+  const [token, setToken] = useState<string | null>(null);
 
   useEffect(() => {
-    const stored = localStorage.getItem(STORAGE_KEY);
-    if (stored) {
-      const found = USERS.find((u) => u.id === stored);
-      if (found) setUser(found);
-    }
+    const savedToken = localStorage.getItem(STORAGE_KEY);
+    if (!savedToken) return;
+
+    api.authMe(savedToken)
+      .then((profile) => {
+        setToken(savedToken);
+        setUser({
+          id: profile.id,
+          username: profile.username,
+          name: profile.name,
+          role: profile.role as "admin" | "user",
+          email: profile.email,
+          department: profile.department,
+          avatar_color: profile.avatar_color,
+          initials: profile.name
+            .split(" ")
+            .map((part: string) => part[0]?.toUpperCase() ?? "")
+            .join("")
+            .slice(0, 2),
+        });
+      })
+      .catch(() => {
+        localStorage.removeItem(STORAGE_KEY);
+      });
   }, []);
 
-  const login = useCallback((username: string, password: string) => {
-    const cred = CREDENTIALS[username.toLowerCase()];
-    if (!cred) return { ok: false, error: "Unknown username" };
-    if (cred.password !== password) return { ok: false, error: "Incorrect password" };
-    const found = USERS.find((u) => u.id === cred.userId)!;
-    setUser(found);
-    localStorage.setItem(STORAGE_KEY, found.id);
-    return { ok: true };
-  }, []);
-
-  const loginAs = useCallback((userId: string) => {
-    const found = USERS.find((u) => u.id === userId);
-    if (found) {
-      setUser(found);
-      localStorage.setItem(STORAGE_KEY, found.id);
+  const login = useCallback(async (username: string, password: string) => {
+    try {
+      const response = await api.authLogin(username, password);
+      const { token: receivedToken, user: profile } = response;
+      localStorage.setItem(STORAGE_KEY, receivedToken);
+      setToken(receivedToken);
+      setUser({
+        id: profile.id as string,
+        username: profile.username as string,
+        name: profile.name as string,
+        role: profile.role as "admin" | "user",
+        email: profile.email as string,
+        department: profile.department as string,
+        avatar_color: profile.avatar_color as string,
+        initials: profile.name
+          .split(" ")
+          .map((part: string) => part[0]?.toUpperCase() ?? "")
+          .join("")
+          .slice(0, 2),
+      });
+      return { ok: true };
+    } catch (error) {
+      return { ok: false, error: (error as Error).message || "Login failed" };
     }
   }, []);
 
   const logout = useCallback(() => {
     setUser(null);
+    setToken(null);
     localStorage.removeItem(STORAGE_KEY);
   }, []);
 
   return (
-    <AuthContext.Provider value={{ user, login, loginAs, logout, isAdmin: user?.role === "admin" }}>
+    <AuthContext.Provider value={{ user, token, login, logout, isAdmin: user?.role === "admin" }}>
       {children}
     </AuthContext.Provider>
   );
@@ -95,9 +100,3 @@ export function useAuth() {
   if (!ctx) throw new Error("useAuth must be used inside AuthProvider");
   return ctx;
 }
-
-export function getUserById(id: string) {
-  return USERS.find((u) => u.id === id) ?? null;
-}
-
-export { USERS };

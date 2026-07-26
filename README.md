@@ -12,6 +12,12 @@ Industrial operations brain with GraphRAG, multi-agent AI, and knowledge graph.
 - 📄 **Document Intelligence**: PDF/Excel OCR + entity extraction
 - 🗺️ **Plant Map**: Interactive equipment layout with risk visualization
 
+## Latest Updates
+
+- ✅ Fixed frontend auth login typing and profile hydration in `frontend/src/lib/auth.tsx`
+- ✅ Added missing Kaggle API typings in `frontend/src/lib/types.ts` and `frontend/src/lib/api.ts`
+- ✅ Verified successful production build with `npm run build`
+
 ## Tech Stack
 
 **Frontend**: Next.js 16, React 19, TypeScript, Tailwind CSS 4  
